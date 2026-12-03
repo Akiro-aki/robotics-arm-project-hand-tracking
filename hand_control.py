@@ -129,7 +129,8 @@ def find_port() -> str | None:
 
 
 class Gripper:
-    """Sends "G<angle>\\n" commands to the Arduino; works without one too."""
+    """Sends "G<angle>\\n" commands to the Arduino (USB) or the Raspberry Pi
+    servo server (socket://host:5005); works without either too."""
 
     def __init__(self, port: str | None = None, baud: int = 115200, dry_run: bool = False):
         self.baud = baud
@@ -151,21 +152,24 @@ class Gripper:
         port = port or find_port()
         if not port:
             self.status = "no serial port found"
-            print("No serial port found; continuing without Arduino. Use --port to set one.")
+            print("No serial port found; continuing without the arm. Use --port, or --pi for a Raspberry Pi.")
             return False
         import serial
 
         try:
-            ser = serial.Serial(port, self.baud, timeout=0)
+            # serial_for_url takes both device paths and socket://host:port (Raspberry Pi)
+            ser = serial.serial_for_url(port, self.baud, timeout=0)
         except serial.SerialException as e:
             self.status = f"cannot open {port}"
             print(f"Could not open {port}: {e}")
             if "Permission" in str(e):
                 self.status += " (permission denied)"
-                print("Hint: add yourself to the serial group:  sudo usermod -aG uucp $USER  (then log out/in)")
+                print("Hint: add yourself to the serial group:  sudo usermod -aG uucp $USER"
+                      "  (dialout on Debian/Raspberry Pi OS; then log out/in)")
             return False
-        time.sleep(2.0)  # Uno resets when the port opens; wait for bootloader
-        ser.reset_input_buffer()
+        if not port.startswith("socket://"):
+            time.sleep(2.0)  # Uno resets when the port opens; wait for bootloader
+            ser.reset_input_buffer()
         with self._lock:
             self.ser, self.port = ser, port
         self.status = f"connected {port}"
@@ -206,7 +210,9 @@ class Gripper:
             if not self.ser:
                 return
             try:
-                self._buf += self.ser.read(self.ser.in_waiting or 0)
+                # socket:// reports in_waiting as 0/1 only; with timeout=0 a big read is non-blocking
+                n = 4096 if self.port and self.port.startswith("socket://") else self.ser.in_waiting
+                self._buf += self.ser.read(n or 0)
             except Exception as e:
                 err = e
             else:
@@ -407,8 +413,24 @@ def draw_hud(frame, snap: dict) -> None:
 
 
 # --------------------------------------------------------------------------- CLI
+PI_PORT = 5005
+DEFAULT_PI_HOST = "robotarm.local"
+
+
+def pi_url(host: str | None = None) -> str:
+    """'robotarm.local' or 'host:port' -> 'socket://host:port' for the Pi servo server."""
+    host = host or DEFAULT_PI_HOST
+    if host.startswith("socket://"):
+        return host
+    if ":" not in host:
+        host = f"{host}:{PI_PORT}"
+    return f"socket://{host}"
+
+
 def add_common_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--port", help="serial port (default: auto-detect /dev/ttyACM*, /dev/ttyUSB*)")
+    ap.add_argument("--pi", metavar="HOST[:PORT]",
+                    help=f"Raspberry Pi servo server to connect to, e.g. {DEFAULT_PI_HOST} (port {PI_PORT})")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--camera", type=int, default=0, help="camera index (default 0)")
     ap.add_argument("--open-angle", type=int, default=150, help="servo angle for fully open gripper")
@@ -416,8 +438,13 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--smoothing", type=float, default=0.3, help="EMA factor 0..1 (lower = smoother)")
     ap.add_argument("--deadband", type=int, default=2, help="min angle change (deg) before sending")
     ap.add_argument("--max-rate", type=float, default=30.0, help="max commands per second")
-    ap.add_argument("--dry-run", action="store_true", help="don't talk to the Arduino")
+    ap.add_argument("--dry-run", action="store_true", help="don't talk to the Arduino or Pi")
     ap.add_argument("--no-mirror", action="store_true", help="don't mirror the preview")
+
+
+def port_from_args(args) -> str | None:
+    """--port wins; else the --pi server; else None (auto-detect USB)."""
+    return args.port or (pi_url(args.pi) if args.pi else None)
 
 
 def settings_from_args(args) -> Settings:
@@ -473,7 +500,7 @@ def main() -> int:
     if cap is None:
         print(f"Cannot open camera {args.camera}")
         return 1
-    ctl = Controller(Gripper(args.port, args.baud, args.dry_run), settings_from_args(args))
+    ctl = Controller(Gripper(port_from_args(args), args.baud, args.dry_run), settings_from_args(args))
 
     try:
         while True:

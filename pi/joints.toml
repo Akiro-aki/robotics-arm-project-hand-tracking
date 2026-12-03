@@ -1,0 +1,27 @@
+# Servo server config for the Raspberry Pi (servo_server.py).
+# Restart after editing:  sudo systemctl restart servo-server
+
+backend = "pca9685"   # pca9685 (I2C servo board) | gpio (GPIO18/19 hardware PWM) | mock
+port = 5005           # TCP port the laptop connects to (socket://robotarm.local:5005)
+
+# Servo pulse range for 0..180 deg. 544-2400 us matches the Arduino Servo
+# library, so angles tuned on the Arduino carry over unchanged.
+min_us = 544
+max_us = 2400
+
+# pwm_chip = 0        # gpio backend only: 0 on a Pi 4, 2 on a Pi 5
+
+# One section per joint; the letter is the command prefix ("G120").
+# Tune min/max with the servo horn off so the joint never pushes against a stop.
+[joints.G]            # gripper
+channel = 0           # PCA9685 channel 0-15, or PWM channel 0 (GPIO18) / 1 (GPIO19) for gpio
+min = 60              # most-closed safe angle
+max = 150             # most-open safe angle
+boot = 150            # angle at startup (open)
+
+# More joints later, e.g.:
+# [joints.B]          # base
+# channel = 1
+# min = 0
+# max = 180
+# boot = 90

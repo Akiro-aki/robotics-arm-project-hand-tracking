@@ -383,7 +383,7 @@ function onState(s) {
   // header
   setPill("pill-hand", s.hand_seen ? "good" : "warn", s.hand_seen ? "Hand detected" : "No hand");
   setPill("pill-serial", s.serial.connected ? "good" : "warn",
-          s.serial.connected ? `Arduino ${s.serial.port}` : "Simulated: no arm connected");
+          s.serial.connected ? `Arm ${s.serial.port}` : "Simulated: no arm connected");
   $("pill-fps").lastElementChild.textContent = `${s.fps.toFixed(0)} fps`;
   document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === s.mode));
   $("nohand").classList.toggle("show", !s.hand_seen && s.mode === "hand" && !s.camera.dark);
@@ -496,7 +496,7 @@ async function loadPorts() {
   try {
     const {ports} = await (await fetch("/api/ports")).json();
     const sel = $("ports"), cur = state?.serial.port || sel.value;
-    sel.innerHTML = ports.length ? "" : "<option value=''>No ports found: plug in the Arduino</option>";
+    sel.innerHTML = ports.length ? "" : "<option value=''>No ports found: start the Pi or plug in the Arduino</option>";
     ports.forEach(p => sel.add(new Option(p, p, false, p === cur)));
   } catch (e) {}
 }
