@@ -2,7 +2,6 @@
 
     uv run dashboard.py            # then open http://127.0.0.1:8000
     uv run dashboard.py --dry-run  # without the Arduino
-    uv run dashboard.py --pi robotarm.local   # arm driven by the Raspberry Pi
 
 Shows the live camera with the tracked hand, the gripper position, a history
 chart, and lets you calibrate, tune, drive the gripper manually, and connect the
@@ -12,15 +11,14 @@ serial port, all from the browser. Uses only the standard library HTTP server:
     GET  /stream.mjpg      annotated camera feed (MJPEG)
     GET  /events           live state (Server-Sent Events, ~15 Hz)
     GET  /api/state        current state (JSON)
-    GET  /api/ports        Raspberry Pi servo server URL + available serial ports
+    GET  /api/ports        available serial ports
     GET  /api/cameras      available cameras
     POST /api/camera       {"index": 0}  switch camera
     POST /api/calibrate    {"which": "open" | "closed" | "reset"}
     POST /api/mode         {"mode": "hand" | "manual" | "paused"}
     POST /api/manual       {"angle": 0..180}
     POST /api/settings     {"open_angle", "closed_angle", "smoothing", "deadband"}
-    POST /api/serial       {"action": "connect", "port": "/dev/ttyACM0" | "socket://robotarm.local:5005"}
-                           | {"action": "disconnect"}
+    POST /api/serial       {"action": "connect", "port": "/dev/ttyACM0"} | {"action": "disconnect"}
 """
 
 from __future__ import annotations
@@ -44,8 +42,6 @@ from hand_control import (
     list_cameras,
     list_serial_ports,
     open_camera,
-    pi_url,
-    port_from_args,
     settings_from_args,
 )
 
@@ -116,7 +112,7 @@ class CameraLoop(threading.Thread):
         self.running = False
 
 
-def make_handler(ctl: Controller, cam: CameraLoop, pi: str):
+def make_handler(ctl: Controller, cam: CameraLoop):
     class Handler(BaseHTTPRequestHandler):
         server_version = "HandGripper/1.0"
 
@@ -160,7 +156,7 @@ def make_handler(ctl: Controller, cam: CameraLoop, pi: str):
             if path == "/api/state":
                 return self._json(self._state())
             if path == "/api/ports":
-                return self._json({"ports": [pi, *list_serial_ports()]})
+                return self._json({"ports": list_serial_ports()})
             if path == "/api/cameras":
                 return self._json({"cameras": list_cameras(), "current": cam.index})
             self.send_error(HTTPStatus.NOT_FOUND)
@@ -268,11 +264,11 @@ def main() -> int:
     if cap is None:
         print("No usable camera found")
         return 1
-    ctl = Controller(Gripper(port_from_args(args), args.baud, args.dry_run), settings_from_args(args))
+    ctl = Controller(Gripper(args.port, args.baud, args.dry_run), settings_from_args(args))
     cam = CameraLoop(cap, args.camera, ctl, mirror=not args.no_mirror)
     cam.start()
 
-    server = ThreadingHTTPServer((args.host, args.http_port), make_handler(ctl, cam, pi_url(args.pi)))
+    server = ThreadingHTTPServer((args.host, args.http_port), make_handler(ctl, cam))
     server.daemon_threads = True
     print(f"Dashboard: http://{'127.0.0.1' if args.host == '0.0.0.0' else args.host}:{args.http_port}  (Ctrl+C to stop)", flush=True)
     try:
