@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand → Gripper</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #111111;
+    --surface-1: #191919;
+    --surface-2: #222222;
+    --border: #2c2c2c;
+    --grid: #2a2a2a;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;   /* hand openness */
+    --series-2: #e76624;   /* gripper position */
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #dc3c3d;
+    --btn: #2b2b2b;
+    --btn-hover: #353535;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --page: #f3f3f3;
+      --surface-1: #ffffff;
+      --surface-2: #f6f6f6;
+      --border: #e2e2e2;
+      --grid: #ececec;
+      --text-primary: #191919;
+      --text-secondary: #666666;
+      --series-1: #257de0;
+      --series-2: #f47230;
+      --btn: #efefef;
+      --btn-hover: #e4e4e4;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--surface-1);
+    position: sticky; top: 0; z-index: 5;
+  }
+  h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  h2 { font-size: 13px; margin: 0 0 12px; font-weight: 600; color: var(--text-secondary);
+       text-transform: uppercase; letter-spacing: .6px; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+    border: 1px solid var(--border); border-radius: 999px; font-size: 12.5px; color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+  .pill.good .dot { background: var(--good); }
+  .pill.bad .dot { background: var(--critical); }
+  .pill.warn .dot { background: var(--warning); }
+  .spacer { flex: 1; }
+
+  .seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
+  .seg button {
+    border: 0; background: transparent; color: var(--text-secondary); padding: 6px 14px; border-radius: 6px;
+    font: inherit; font-weight: 550; cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--surface-1); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border); }
+  .seg button[data-mode="paused"][aria-pressed="true"] { color: var(--critical); }
+
+  main {
+    display: grid; gap: 16px; padding: 16px 20px 28px; max-width: 1400px; margin: 0 auto;
+    grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+  }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+
+  /* camera */
+  .cam-card { padding: 0; overflow: hidden; }
+  .cam-bar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .cam-bar label { font-size: 13px; color: var(--text-secondary); }
+  .cam-bar select { max-width: 340px; }
+  .cam-bar .b { padding: 6px 10px; }
+  .cam { position: relative; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
+  .cam .badges { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .cam img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .cam .badge {
+    padding: 5px 10px; border-radius: 6px; max-width: 520px;
+    background: rgba(0,0,0,.65); color: #fff; font-size: 13px; display: none; align-items: center; gap: 6px;
+  }
+  .cam .badge.show { display: inline-flex; }
+  .cam .badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+  .cam .offline {
+    position: absolute; inset: 0; display: none; place-items: center; color: #bbb; text-align: center; padding: 20px;
+  }
+  .cam .offline.show { display: grid; }
+
+  /* gripper */
+  .grip { display: grid; grid-template-columns: 120px 1fr; gap: 16px; align-items: center; }
+  .grip svg { width: 120px; height: 130px; }
+  .jaw { transition: transform 90ms linear; fill: var(--text-secondary); }
+  .grip-body { fill: var(--surface-2); stroke: var(--border); }
+  .hero { font-size: 44px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; }
+  .hero small { font-size: 18px; color: var(--text-secondary); font-weight: 500; margin-left: 2px; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin-top: 6px; }
+  .bars { margin-top: 12px; display: grid; gap: 8px; }
+  .bar-row { display: grid; grid-template-columns: 112px 1fr 44px; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text-secondary); }
+  .bar-row .num { text-align: right; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 4px; width: 0; transition: width 90ms linear; }
+  .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+  /* chart */
+  .chart-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chart-head h2 { margin: 0; }
+  .legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--text-secondary); }
+  .legend span { display: inline-flex; align-items: center; }
+  .legend .line { width: 14px; height: 2px; border-radius: 1px; margin-right: 6px; }
+  .chart-wrap { position: relative; height: 220px; }
+  .chart-wrap canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .tip {
+    position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font-size: 12.5px; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+    display: none; white-space: nowrap; z-index: 2;
+  }
+  .tip .t { color: var(--text-secondary); margin-bottom: 3px; }
+  .tip div { display: flex; align-items: center; gap: 6px; }
+  .tip b { font-variant-numeric: tabular-nums; margin-left: auto; padding-left: 12px; font-weight: 600; }
+  details { margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); }
+  summary { cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); color: var(--text-primary); }
+  th { color: var(--text-secondary); font-weight: 500; }
+  th:first-child, td:first-child { text-align: left; }
+
+  /* controls */
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  button.b {
+    font: inherit; font-weight: 550; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--btn); color: var(--text-primary); cursor: pointer;
+  }
+  button.b:hover:not(:disabled) { background: var(--btn-hover); }
+  button.b:disabled { opacity: .45; cursor: not-allowed; }
+  button.b.primary { background: var(--text-primary); color: var(--surface-1); border-color: transparent; }
+  button.b.primary:hover:not(:disabled) { opacity: .88; background: var(--text-primary); }
+  kbd {
+    font: 11px ui-monospace, monospace; border: 1px solid var(--border); border-bottom-width: 2px;
+    border-radius: 4px; padding: 0 4px; margin-left: 6px; color: var(--text-secondary);
+  }
+  .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; margin-bottom: 12px; }
+  .field label { font-size: 13px; }
+  .field output { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 13px; }
+  .field input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--text-primary); }
+  .field .hint { grid-column: 1 / -1; font-size: 12px; color: var(--text-secondary); margin-top: -2px; }
+  .muted { color: var(--text-secondary); font-size: 12.5px; }
+
+  /* calibration meter */
+  .meter { position: relative; height: 34px; margin: 6px 0 14px; }
+  .meter .track { position: absolute; left: 0; right: 0; top: 14px; height: 6px; border-radius: 3px; background: var(--surface-2); }
+  .meter .range { position: absolute; top: 14px; height: 6px; background: var(--text-secondary); opacity: .35; border-radius: 3px; }
+  .meter .mark { position: absolute; top: 8px; width: 2px; height: 18px; background: var(--text-secondary); transform: translateX(-1px); }
+  .meter .mark span { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
+  .meter .cur { position: absolute; top: 9px; width: 16px; height: 16px; border-radius: 50%; background: var(--series-1);
+                border: 2px solid var(--surface-1); transform: translateX(-8px); transition: left 90ms linear; }
+  .meter .cur.hidden { opacity: .25; }
+
+  select {
+    font: inherit; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--text-primary); flex: 1; min-width: 0;
+  }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; font-size: 12.5px; }
+  .kv dt { color: var(--text-secondary); }
+  .kv dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0;
+    background: var(--text-primary); color: var(--surface-1); padding: 10px 16px; border-radius: 8px;
+    transition: all .2s; pointer-events: none; font-weight: 500; max-width: 90vw;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hand → Gripper</h1>
+  <div class="pills">
+    <span class="pill" id="pill-link"><span class="dot"></span><span>Connecting…</span></span>
+    <span class="pill" id="pill-hand"><span class="dot"></span><span>—</span></span>
+    <span class="pill" id="pill-serial"><span class="dot"></span><span>—</span></span>
+    <span class="pill" id="pill-fps"><span>— fps</span></span>
+  </div>
+  <div class="spacer"></div>
+  <div class="seg" role="group" aria-label="Control mode">
+    <button data-mode="hand" aria-pressed="false">Hand tracking</button>
+    <button data-mode="manual" aria-pressed="false">Manual</button>
+    <button data-mode="paused" aria-pressed="false">Pause<kbd>Space</kbd></button>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <div class="card cam-card">
+      <div class="cam-bar">
+        <label for="cams">Camera</label>
+        <select id="cams" aria-label="Camera"></select>
+        <button class="b" id="cams-refresh" title="Refresh camera list">↻</button>
+      </div>
+      <div class="cam">
+        <img id="cam" src="/stream.mjpg" alt="Live camera feed with tracked hand">
+        <div class="badges">
+          <div class="badge" id="dark"><span class="dot"></span>Image is black: check the privacy shutter / camera-off key, or pick another camera</div>
+          <div class="badge" id="nohand"><span class="dot"></span>No hand in view: holding position</div>
+        </div>
+        <div class="offline" id="offline">Camera stream unavailable.<br>Is dashboard.py running?</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="chart-head">
+        <h2>Last 20 seconds</h2>
+        <div class="legend" id="legend">
+          <span><i class="line" style="background:var(--series-1)"></i>Hand openness</span>
+          <span><i class="line" style="background:var(--series-2)"></i>Gripper position</span>
+        </div>
+      </div>
+      <div class="chart-wrap" id="chart-wrap">
+        <canvas id="chart" aria-label="Line chart of hand openness and gripper position over the last 20 seconds" role="img"></canvas>
+        <div class="tip" id="tip"></div>
+      </div>
+      <details id="table-view">
+        <summary>Show values as a table</summary>
+        <table><thead><tr><th>Time</th><th>Hand openness</th><th>Gripper position</th><th>Angle sent</th></tr></thead>
+          <tbody id="table-body"></tbody></table>
+      </details>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h2>Gripper</h2>
+      <div class="grip">
+        <svg viewBox="0 0 120 130" aria-hidden="true">
+          <rect class="grip-body" x="30" y="86" width="60" height="36" rx="6"/>
+          <g id="jaw-l" class="jaw" style="transform-origin: 46px 88px">
+            <rect x="40" y="18" width="12" height="72" rx="5"/>
+            <rect x="40" y="18" width="18" height="10" rx="4"/>
+          </g>
+          <g id="jaw-r" class="jaw" style="transform-origin: 74px 88px">
+            <rect x="68" y="18" width="12" height="72" rx="5"/>
+            <rect x="62" y="18" width="18" height="10" rx="4"/>
+          </g>
+        </svg>
+        <div>
+          <div class="hero"><span id="angle">—</span><small>°</small></div>
+          <div class="sub" id="grip-sub">—</div>
+        </div>
+      </div>
+      <div class="bars">
+        <div class="bar-row"><span><i class="key" style="background:var(--series-1)"></i>Hand openness</span>
+          <div class="bar"><i id="bar-hand" style="background:var(--series-1)"></i></div><span class="num" id="num-hand">—</span></div>
+        <div class="bar-row"><span><i class="key" style="background:var(--series-2)"></i>Gripper</span>
+          <div class="bar"><i id="bar-grip" style="background:var(--series-2)"></i></div><span class="num" id="num-grip">—</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Manual control</h2>
+      <div class="field">
+        <label for="manual">Gripper angle</label><output id="manual-out">—</output>
+        <input type="range" id="manual" min="0" max="180" step="1">
+        <span class="hint" id="manual-hint">Switch to <b>Manual</b> mode to drive the gripper with this slider.</span>
+      </div>
+      <div class="btns">
+        <button class="b" id="m-close">Close</button>
+        <button class="b" id="m-mid">Half</button>
+        <button class="b" id="m-open">Open</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Calibration</h2>
+      <div class="meter" id="meter">
+        <div class="track"></div>
+        <div class="range" id="m-range"></div>
+        <div class="mark" id="m-closed"><span>closed</span></div>
+        <div class="mark" id="m-open"><span>open</span></div>
+        <div class="cur" id="m-cur" title="Your hand now"></div>
+      </div>
+      <div class="btns">
+        <button class="b" id="cal-closed">Set closed (fist)<kbd>C</kbd></button>
+        <button class="b" id="cal-open">Set open<kbd>O</kbd></button>
+        <button class="b" id="cal-reset">Reset<kbd>R</kbd></button>
+      </div>
+      <p class="muted" id="cal-text" style="margin:10px 0 0">Make a fist and press <b>Set closed</b>, then spread your fingers and press <b>Set open</b>.</p>
+    </div>
+
+    <div class="card">
+      <h2>Tuning</h2>
+      <div class="field">
+        <label for="s-open">Open angle</label><output id="s-open-out"></output>
+        <input type="range" id="s-open" data-key="open_angle" min="0" max="180" step="1">
+      </div>
+      <div class="field">
+        <label for="s-closed">Closed angle</label><output id="s-closed-out"></output>
+        <input type="range" id="s-closed" data-key="closed_angle" min="0" max="180" step="1">
+        <span class="hint">Keep both inside the firmware's GRIP_MIN…GRIP_MAX. The Arduino clamps to it anyway.</span>
+      </div>
+      <div class="field">
+        <label for="s-smooth">Smoothing</label><output id="s-smooth-out"></output>
+        <input type="range" id="s-smooth" data-key="smoothing" min="0.05" max="1" step="0.05">
+        <span class="hint">Lower is smoother but slower to respond.</span>
+      </div>
+      <div class="field" style="margin-bottom:0">
+        <label for="s-dead">Deadband</label><output id="s-dead-out"></output>
+        <input type="range" id="s-dead" data-key="deadband" min="0" max="10" step="1">
+        <span class="hint">Ignore changes smaller than this many degrees (stops jitter).</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Arduino</h2>
+      <div class="row">
+        <select id="ports" aria-label="Serial port"></select>
+        <button class="b" id="ports-refresh" title="Refresh port list">↻</button>
+        <button class="b primary" id="serial-btn">Connect</button>
+      </div>
+      <dl class="kv">
+        <dt>Status</dt><dd id="serial-status">—</dd>
+        <dt>Last sent</dt><dd id="serial-sent">—</dd>
+        <dt>Last reply</dt><dd id="serial-reply">—</dd>
+      </dl>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = null;
+const WINDOW_MS = 20000;
+const samples = [];  // {t, hand, grip, sent}
+
+// ---------------------------------------------------------------- API
+async function post(path, body) {
+  try {
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const data = await r.json();
+    if (!r.ok) { toast(data.error || `Error ${r.status}`); return null; }
+    return data;
+  } catch (e) { toast("Dashboard server not reachable"); return null; }
+}
+let toastTimer;
+function toast(msg) {
+  const el = $("toast"); el.textContent = msg; el.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+// ---------------------------------------------------------------- live state
+function connectEvents() {
+  const es = new EventSource("/events");
+  es.onopen = () => setPill("pill-link", "good", "Live");
+  es.onmessage = (ev) => { state = JSON.parse(ev.data); onState(state); };
+  es.onerror = () => setPill("pill-link", "bad", "Disconnected: retrying…");
+}
+function setPill(id, cls, text) {
+  const el = $(id); el.className = "pill " + (cls || "");
+  el.lastElementChild.textContent = text;
+}
+
+const gripPct = (s) => {
+  const a = s.sent_angle ?? s.angle, {open_angle: o, closed_angle: c} = s.settings;
+  if (o === c) return 0;
+  return Math.max(0, Math.min(1, (a - c) / (o - c)));
+};
+
+function onState(s) {
+  // header
+  setPill("pill-hand", s.hand_seen ? "good" : "warn", s.hand_seen ? "Hand detected" : "No hand");
+  setPill("pill-serial", s.serial.connected ? "good" : "warn",
+          s.serial.connected ? `Arduino ${s.serial.port}` : "Simulated: no arm connected");
+  $("pill-fps").lastElementChild.textContent = `${s.fps.toFixed(0)} fps`;
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === s.mode));
+  $("nohand").classList.toggle("show", !s.hand_seen && s.mode === "hand" && !s.camera.dark);
+  $("dark").classList.toggle("show", s.camera.dark);
+  if (s.camera.error) { $("offline").textContent = "Camera: " + s.camera.error; $("offline").classList.add("show"); }
+  else if (camErrorShown) { $("offline").classList.remove("show"); }
+  camErrorShown = !!s.camera.error;
+  const sel = $("cams");
+  if (document.activeElement !== sel && !camSwitching && sel.value !== String(s.camera.index)) {
+    if (![...sel.options].some(o => o.value === String(s.camera.index))) loadCameras();
+    else sel.value = String(s.camera.index);
+  }
+
+  // gripper
+  const hand = s.openness, grip = gripPct(s);
+  $("angle").textContent = s.angle;
+  const modeText = {hand: "Following your hand", manual: "Manual control", paused: "Paused: no commands sent"}[s.mode];
+  $("grip-sub").textContent = s.serial.connected ? modeText : `${modeText} · simulated`;
+  $("bar-hand").style.width = (hand * 100) + "%";  $("num-hand").textContent = Math.round(hand * 100) + "%";
+  $("bar-grip").style.width = (grip * 100) + "%";  $("num-grip").textContent = Math.round(grip * 100) + "%";
+  const spread = 4 + grip * 22;
+  $("jaw-l").style.transform = `rotate(${-spread}deg)`;
+  $("jaw-r").style.transform = `rotate(${spread}deg)`;
+
+  // manual
+  const manualOn = s.mode === "manual";
+  $("manual").disabled = !manualOn;
+  ["m-close", "m-mid", "m-open"].forEach(id => $(id).disabled = !manualOn);
+  $("manual-hint").style.display = manualOn ? "none" : "";
+  syncSlider("manual", s.manual_angle, v => `${v}°`);
+
+  // calibration meter: scale 0.6 .. 2.2
+  const lo = 0.6, hi = 2.2, pos = v => `${Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 100}%`;
+  $("m-closed").style.left = pos(s.calib.closed);
+  $("m-open").style.left = pos(s.calib.open);
+  $("m-range").style.left = pos(Math.min(s.calib.closed, s.calib.open));
+  $("m-range").style.width = `calc(${pos(Math.max(s.calib.closed, s.calib.open))} - ${pos(Math.min(s.calib.closed, s.calib.open))})`;
+  $("m-cur").style.left = pos(s.ratio || lo);
+  $("m-cur").classList.toggle("hidden", !s.hand_seen);
+  ["cal-closed", "cal-open"].forEach(id => $(id).disabled = !s.hand_seen);
+
+  // tuning
+  syncSlider("s-open", s.settings.open_angle, v => `${v}°`);
+  syncSlider("s-closed", s.settings.closed_angle, v => `${v}°`);
+  syncSlider("s-smooth", s.settings.smoothing, v => Number(v).toFixed(2));
+  syncSlider("s-dead", s.settings.deadband, v => `${v}°`);
+
+  // serial
+  $("serial-btn").textContent = s.serial.connected ? "Disconnect" : "Connect";
+  $("serial-btn").classList.toggle("primary", !s.serial.connected);
+  $("serial-status").textContent = s.serial.status;
+  $("serial-sent").textContent = s.sent_angle == null ? "—" : `G${s.sent_angle}`;
+  $("serial-reply").textContent = s.serial.last_reply || "—";
+
+  // history
+  const now = s.t * 1000;
+  samples.push({t: now, hand, grip, sent: s.sent_angle});
+  while (samples.length && samples[0].t < now - WINDOW_MS) samples.shift();
+}
+
+// sliders: don't overwrite while the user is dragging
+const dragging = new Set();
+function syncSlider(id, value, fmt) {
+  const el = $(id), out = $(id + "-out");
+  if (!dragging.has(id) && document.activeElement !== el) el.value = value;
+  out.textContent = fmt(el.value);
+}
+function throttle(fn, ms) {
+  let last = 0, timer;
+  return (...a) => {
+    const now = Date.now(); clearTimeout(timer);
+    if (now - last >= ms) { last = now; fn(...a); }
+    else timer = setTimeout(() => { last = Date.now(); fn(...a); }, ms - (now - last));
+  };
+}
+document.querySelectorAll("input[type=range]").forEach(el => {
+  el.addEventListener("pointerdown", () => dragging.add(el.id));
+  el.addEventListener("pointerup", () => { dragging.delete(el.id); el.blur(); });
+});
+const sendManual = throttle(v => post("/api/manual", {angle: Number(v)}), 50);
+$("manual").addEventListener("input", e => { $("manual-out").textContent = e.target.value + "°"; sendManual(e.target.value); });
+const settingSenders = {};
+document.querySelectorAll("input[data-key]").forEach(el => {
+  settingSenders[el.id] = throttle(v => post("/api/settings", {[el.dataset.key]: Number(v)}), 100);
+  el.addEventListener("input", () => settingSenders[el.id](el.value));
+});
+const preset = (which) => {
+  if (!state) return;
+  const {open_angle: o, closed_angle: c} = state.settings;
+  post("/api/manual", {angle: which === "open" ? o : which === "closed" ? c : Math.round((o + c) / 2)});
+};
+$("m-close").onclick = () => preset("closed");
+$("m-mid").onclick = () => preset("mid");
+$("m-open").onclick = () => preset("open");
+
+// modes
+document.querySelectorAll(".seg button").forEach(b => b.onclick = () => post("/api/mode", {mode: b.dataset.mode}));
+
+// calibration
+async function calibrate(which) {
+  const r = await post("/api/calibrate", {which});
+  if (r) toast(which === "reset" ? "Calibration reset" : `Saved "${which}" pose (ratio ${r.ratio.toFixed(2)})`);
+}
+$("cal-closed").onclick = () => calibrate("closed");
+$("cal-open").onclick = () => calibrate("open");
+$("cal-reset").onclick = () => calibrate("reset");
+
+// serial
+async function loadPorts() {
+  try {
+    const {ports} = await (await fetch("/api/ports")).json();
+    const sel = $("ports"), cur = state?.serial.port || sel.value;
+    sel.innerHTML = ports.length ? "" : "<option value=''>No ports found: plug in the Arduino</option>";
+    ports.forEach(p => sel.add(new Option(p, p, false, p === cur)));
+  } catch (e) {}
+}
+$("ports-refresh").onclick = loadPorts;
+$("serial-btn").onclick = async () => {
+  const btn = $("serial-btn");
+  if (state?.serial.connected) { await post("/api/serial", {action: "disconnect"}); return; }
+  btn.disabled = true; btn.textContent = "Connecting…";
+  const r = await post("/api/serial", {action: "connect", port: $("ports").value});
+  btn.disabled = false;
+  if (r && !r.serial.connected) toast(r.serial.status);
+};
+
+// cameras
+let camSwitching = false, camErrorShown = false;
+async function loadCameras() {
+  try {
+    const {cameras, current} = await (await fetch("/api/cameras")).json();
+    const sel = $("cams");
+    sel.innerHTML = cameras.length ? "" : "<option value=''>No cameras found</option>";
+    cameras.forEach(c => sel.add(new Option(`${c.name} (${c.device})`, c.index, false, c.index === current)));
+    if (!cameras.some(c => c.index === current)) sel.add(new Option(`Camera ${current}`, current, true, true));
+  } catch (e) {}
+}
+$("cams-refresh").onclick = loadCameras;
+$("cams").onchange = async (e) => {
+  const sel = e.target, idx = Number(sel.value), label = sel.selectedOptions[0].text;
+  camSwitching = true; sel.disabled = true; toast(`Switching to ${label}…`);
+  const r = await post("/api/camera", {index: idx});
+  sel.disabled = false; camSwitching = false; sel.blur();
+  if (r) toast(`Now using ${label}`); else if (state) sel.value = String(state.camera.index);
+};
+
+// keyboard shortcuts
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("input, select, textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "c") calibrate("closed");
+  else if (k === "o") calibrate("open");
+  else if (k === "r") calibrate("reset");
+  else if (k === " ") { e.preventDefault(); post("/api/mode", {mode: state?.mode === "paused" ? "hand" : "paused"}); }
+});
+
+// camera stream error
+$("cam").onerror = () => {
+  $("offline").classList.add("show");
+  setTimeout(() => { $("cam").src = "/stream.mjpg?" + Date.now(); }, 2000);
+};
+$("cam").onload = () => $("offline").classList.remove("show");
+
+// ---------------------------------------------------------------- chart
+const canvas = $("chart"), ctx = canvas.getContext("2d"), tip = $("tip");
+let hoverX = null;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const PAD = {l: 40, r: 64, t: 10, b: 24};
+
+function drawChart() {
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+  if (canvas.width !== W * dpr || canvas.height !== H * dpr) { canvas.width = W * dpr; canvas.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const pw = W - PAD.l - PAD.r, ph = H - PAD.t - PAD.b;
+  const now = samples.length ? samples[samples.length - 1].t : Date.now();
+  const x = (t) => PAD.l + (1 - (now - t) / WINDOW_MS) * pw;
+  const y = (v) => PAD.t + (1 - v) * ph;
+  const textSec = css("--text-secondary"), grid = css("--grid"), surface = css("--surface-1");
+  ctx.font = "11px system-ui, sans-serif";
+
+  // grid + y labels
+  ctx.lineWidth = 1; ctx.strokeStyle = grid; ctx.fillStyle = textSec; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (const v of [0, .25, .5, .75, 1]) {
+    const yy = Math.round(y(v)) + .5;
+    ctx.beginPath(); ctx.moveTo(PAD.l, yy); ctx.lineTo(PAD.l + pw, yy); ctx.stroke();
+    ctx.fillText(`${v * 100}%`, PAD.l - 8, yy);
+  }
+  // x labels
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const s of [20, 15, 10, 5, 0]) ctx.fillText(s ? `−${s}s` : "now", x(now - s * 1000), PAD.t + ph + 8);
+
+  if (samples.length < 2) {
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("Waiting for data…", PAD.l + pw / 2, PAD.t + ph / 2);
+    requestAnimationFrame(drawChart); return;
+  }
+
+  const series = [{key: "hand", color: css("--series-1"), label: "Hand"},
+                  {key: "grip", color: css("--series-2"), label: "Gripper"}];
+  ctx.save(); ctx.beginPath(); ctx.rect(PAD.l, PAD.t - 6, pw, ph + 12); ctx.clip();
+  for (const s of series) {
+    ctx.beginPath(); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.strokeStyle = s.color;
+    samples.forEach((p, i) => i ? ctx.lineTo(x(p.t), y(p[s.key])) : ctx.moveTo(x(p.t), y(p[s.key])));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // end markers + direct labels (nudged apart if they collide)
+  const last = samples[samples.length - 1];
+  const ends = series.map(s => ({...s, v: last[s.key], ly: y(last[s.key])}));
+  if (Math.abs(ends[0].ly - ends[1].ly) < 14) {
+    const [top, bot] = ends[0].ly <= ends[1].ly ? [ends[0], ends[1]] : [ends[1], ends[0]];
+    const mid = (top.ly + bot.ly) / 2; top.ly = mid - 7; bot.ly = mid + 7;
+  }
+  ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.font = "12px system-ui, sans-serif";
+  for (const e of ends) {
+    ctx.beginPath(); ctx.arc(x(last.t), y(e.v), 4, 0, Math.PI * 2);
+    ctx.fillStyle = e.color; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = surface; ctx.stroke();
+    ctx.fillStyle = css("--text-primary");
+    ctx.fillText(`${e.label} ${Math.round(e.v * 100)}%`, PAD.l + pw + 8, e.ly);
+  }
+
+  // hover crosshair + tooltip
+  if (hoverX !== null && hoverX >= PAD.l && hoverX <= PAD.l + pw) {
+    const tAt = now - (1 - (hoverX - PAD.l) / pw) * WINDOW_MS;
+    let best = samples[0];
+    for (const p of samples) if (Math.abs(p.t - tAt) < Math.abs(best.t - tAt)) best = p;
+    const cx = Math.round(x(best.t)) + .5;
+    ctx.strokeStyle = textSec; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx, PAD.t); ctx.lineTo(cx, PAD.t + ph); ctx.stroke();
+    for (const s of series) {
+      ctx.beginPath(); ctx.arc(cx, y(best[s.key]), 4, 0, Math.PI * 2);
+      ctx.fillStyle = s.color; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = surface; ctx.stroke();
+    }
+    const ago = ((now - best.t) / 1000).toFixed(1);
+    tip.innerHTML = `<div class="t">${ago === "0.0" ? "now" : ago + " s ago"}</div>` +
+      `<div><i class="key" style="background:var(--series-1)"></i>Hand openness<b>${Math.round(best.hand * 100)}%</b></div>` +
+      `<div><i class="key" style="background:var(--series-2)"></i>Gripper position<b>${Math.round(best.grip * 100)}%</b></div>` +
+      `<div><span class="key"></span>Angle sent<b>${best.sent ?? "—"}${best.sent == null ? "" : "°"}</b></div>`;
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    tip.style.left = (cx + 12 + tw > W ? cx - 12 - tw : cx + 12) + "px";
+    tip.style.top = PAD.t + "px";
+  } else tip.style.display = "none";
+
+  requestAnimationFrame(drawChart);
+}
+canvas.addEventListener("pointermove", e => { hoverX = e.offsetX; });
+canvas.addEventListener("pointerleave", () => { hoverX = null; });
+
+// table view, refreshed once a second while open
+setInterval(() => {
+  if (!$("table-view").open || !samples.length) return;
+  const now = samples[samples.length - 1].t, rows = [];
+  for (let s = 0; s <= 10; s++) {
+    const tAt = now - s * 1000; let best = null;
+    for (const p of samples) if (!best || Math.abs(p.t - tAt) < Math.abs(best.t - tAt)) best = p;
+    if (best && Math.abs(best.t - tAt) < 500)
+      rows.push(`<tr><td>${s ? `−${s} s` : "now"}</td><td>${Math.round(best.hand * 100)}%</td><td>${Math.round(best.grip * 100)}%</td><td>${best.sent ?? "—"}</td></tr>`);
+  }
+  $("table-body").innerHTML = rows.join("");
+}, 1000);
+
+connectEvents();
+loadPorts();
+loadCameras();
+requestAnimationFrame(drawChart);
+</script>
+</body>
+</html>

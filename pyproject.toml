@@ -1,0 +1,10 @@
+[project]
+name = "hand-gripper"
+version = "0.1.0"
+description = "Control a robotic arm gripper with webcam hand tracking (MediaPipe)"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "mediapipe>=0.10.14",
+    "opencv-python>=4.9",
+    "pyserial>=3.5",
+]
